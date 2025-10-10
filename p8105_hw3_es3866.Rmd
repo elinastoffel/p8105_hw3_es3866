@@ -1,0 +1,266 @@
+---
+title: "p8105_hw3_es3866"
+output: github_document
+date: 2025-10-02
+---
+
+```{r setup}
+library(tidyverse)
+library(dplyr)
+library(knitr)
+```
+
+##Problem 1:
+# Load data
+```{r}
+library(p8105.datasets)
+data("instacart")
+```
+
+Using some code to explore the dataset we can see that there are `r nrow(instacart)` order/product/user IDs, `r ncol(instacart)` variables, and the names of the variables are `r paste(names(instacart))`. The dataset appears to contain a detailed list of products bought on instacart including information about the time and location of the purchase.
+
+There are `r length(unique(instacart$aisle))` unique aisles.
+
+Using the count code, we can wee how many products were produced in each aisle. When we sort them from most to least, we see that the fresh vegetable aisle sold the most products.
+```{r}
+instacart %>%
+  count(aisle, sort = TRUE)
+```
+
+In order to visualize this data, we can create a ggplot.
+
+```{r}
+aisle_highcount <- instacart %>%
+  count(aisle) %>%
+  filter(n > 10000) %>%
+  arrange(desc(n))
+
+ggplot(aisle_highcount, aes(x=reorder(aisle, n), y=n)) +
+  geom_col() +
+  coord_flip()
+```
+
+In order to make a table showing the three most popular items, we can filter for them. We want to include the number of times each item is ordered so we use the count function.
+```{r}
+instacart %>%
+  filter(aisle %in% c("baking ingredients", 
+                      "dog food care", 
+                      "packaged vegetables fruits")) %>%
+  count(aisle, product_name, sort = TRUE) %>%
+  group_by(aisle) %>%
+  slice_max(n, n = 3) 
+```
+
+Make a table showing the mean hour of the day at which Pink Lady Apples and Coffee Ice Cream are ordered on each day of the week; format this table for human readers (i.e. produce a 2 x 7 table).
+
+```{r}
+mean_hour <- instacart %>%
+  filter(product_name %in% c("Pink Lady Apples", "Coffee Ice Cream")) %>%
+  group_by(product_name, order_dow) %>%
+  summarise(mean_hour = mean(order_hour_of_day, na.rm = TRUE), .groups = "drop") %>%
+  pivot_wider(
+    names_from = order_dow,
+    values_from = mean_hour
+  ) 
+
+knitr::kable(
+  mean_hour,
+  digits = 2,
+  col.names = c("Product", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"),
+  caption = "Mean Hour of the Day Each Product is Ordered by Day of Week"
+)
+
+```
+
+## Problem 2
+
+First, upload zipcodes and zori dataset from HW2 again
+```{r}
+zipcodes_df = read_csv(file = "./zillow_data/Zip Codes.csv")
+zipcodes_df = janitor::clean_names(zipcodes_df)
+
+zori_df = read_csv(file = "./zillow_data/Zip_zori_uc_sfrcondomfr_sm_month_NYC.csv")
+zori_df = janitor::clean_names(zori_df)
+```
+
+There are 116 months between January 2015 and August 2024. How many ZIP codes are observed 116 times? How many are observed fewer than 10 times? Why are some ZIP codes observed rarely and others observed in each month?
+
+First, we need to pivot put all the dates into a column (instead of the rows).
+```{r}
+zori_coldates <- zori_df %>%
+  pivot_longer(
+    cols = starts_with("x20"),
+    names_to = "date",
+    values_to = "zori_price"
+  ) %>%
+  mutate(
+    date = as.Date(gsub("x", "", date), format = "%Y_%m_%d")
+  ) 
+  
+  zip_counts <- zori_coldates %>%
+  group_by(region_name) %>%
+  summarise(n_months = sum(!is.na(zori_price))) %>%
+  filter(n_months == 116) %>%
+  summarise(n = n()) %>%
+  pull(n)
+```
+
+There are `r zip_counts` ZIP codes with all 116 months.
+
+```{r}
+  zip_counts_less10 <- zori_coldates %>%
+  group_by(region_name) %>%
+  summarise(n_months = sum(!is.na(zori_price))) %>%
+  filter(n_months <=10) %>%
+  summarise(n = n()) %>%
+  pull(n)
+```
+
+There are `r zip_counts_less10` ZIP codes with less than 10 months.
+
+```{r}
+zori_missing_summary <- zori_coldates %>%
+  group_by(region_name, city, county_name, state_name, metro) %>%
+  summarise(
+    n_months = sum(!is.na(zori_price)),
+    total_months = n(),
+    pct_available = mean(!is.na(zori_price))
+  ) %>%
+  arrange(pct_available)
+
+head(zori_missing_summary, 10)   # least observed ZIPs
+tail(zori_missing_summary, 10)   # most observed ZIPs
+```
+
+I can't really tell the difference between those with rare and not rare observances apart from that many appear to be in the Bronx. This code is a way to display the two extremes.
+
+
+Create a reader-friendly table showing the average rental price in each borough and year (not month). Comment on trends in this table.
+
+```{r}
+zori_borough_year <- zori_coldates %>%
+mutate(year = lubridate::year(date)) %>%
+  group_by(county_name, year) %>%
+  summarise(
+    mean_price = mean(zori_price, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+zori_borough_year %>%
+  kable(
+    digits = 0,
+    col.names = c("Borough", "Year", "Average Rental Price ($)"),
+    caption = "Average Rental Price by Borough and Year"
+  )
+  
+
+ggplot(zori_borough_year, aes(x = year, y = mean_price, color = county_name)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Average Rental Price Trends by Borough (2015–2024)",
+    x = "Year",
+    y = "Average Rental Price ($)",
+    color = "Borough"
+  ) 
+```
+All boroughs have an increase in rental price over time, whereby New York County has the highest prices and Bronx county the lowest.
+
+## Problem 3
+
+Load, tidy, merge, and otherwise organize the data sets. Your final dataset should include all originally observed variables; exclude participants less than 21 years of age, and those with missing demographic data; and encode data with reasonable variable classes (i.e. not numeric, and using factors with the ordering of tables and plots in mind).
+
+```{r}
+covar_df = read_csv(file = "./p8105_hw3_es3866_files/nhanes_covar.csv", skip = 4)
+covar_df = janitor::clean_names(covar_df)
+accel_df = read_csv(file = "./p8105_hw3_es3866_files/nhanes_accel.csv")
+accel_df = janitor::clean_names(accel_df)
+merged_df = left_join(covar_df, accel_df, by = "seqn")
+```
+
+```{r}
+filtered_df <- merged_df %>%
+  filter(age >= 21, !is.na(sex), !is.na(education), !is.na(bmi)) %>%
+  mutate(
+    sex = factor(sex, levels = c(1,2), labels = c("Male","Female")),
+    education = factor(education, 
+                       levels = 1:3, 
+                       labels = c("Less than high school",
+                                  "High school equivalent",
+                                  "More than high school"))
+  )
+
+```
+
+
+Produce a reader-friendly table for the number of men and women in each education category, and create a visualization of the age distributions for men and women in each education category. Comment on these items.
+
+```{r}
+sex_education_table <- filtered_df %>%
+  count(education, sex) %>%
+  pivot_wider(
+    names_from = sex,
+    values_from = n
+  )
+
+sex_education_table %>%
+  kable(
+    col.names = c("Education", "Male", "Female")
+  )
+```
+
+```{r}
+ggplot(filtered_df, aes(x = age, fill=sex)) +
+  geom_density(alpha = 0.5) +
+  facet_grid(. ~ education)
+```
+The table shows that there are more men with a high-school equivalent compared to women. When looking at the age distribution, however, we see that that's only true in younger males and that females are more likely to obtain a high-school equivalent later in life. Conversely, more females than males have a degree higher than school education in younger years compared to men.
+
+
+Using your tidied dataset, aggregate across minutes to create a total activity variable for each participant. Plot these total activities (y-axis) against age (x-axis); your plot should compare men to women and have separate panels for each education level. Include a trend line or a smooth to illustrate differences. Comment on your plot.
+
+```{r}
+activity_df <- filtered_df %>%
+  rowwise() %>%
+  mutate(
+    total_activity = sum(c_across(min1:min1440)))
+
+activity_df %>%
+  ggplot(aes(x = age, y = total_activity, color = sex)) +
+      geom_point(alpha = .3) +
+       geom_smooth() +
+       facet_wrap(~ education, ncol=1)
+
+```
+The total activity among high school and more than high-school equivalents is higher in females compared to males. This is pretty consistent accross age.
+Overall, total activity decreases with increasing age, which is the same among 
+all education groups.
+
+
+Make a three-panel plot that shows the 24-hour activity time courses for each education level and use color to indicate sex. 
+ 
+```{r}
+activity_minutes <- activity_df %>%
+  pivot_longer(
+    cols = starts_with("min"),        # all columns min1:min45
+    names_to = "minute",
+    values_to = "activity"
+  ) %>%
+  mutate(
+    minute = as.numeric(sub("min", "", minute)),
+    hour = minute / 60
+  )
+
+
+  ggplot(activity_minutes, 
+         aes(x = hour, y = activity, color = sex)) +
+  geom_line(alpha = .5) + 
+  facet_wrap(~education, ncol = 1) +
+    labs(
+    title = "24-Hour Activity (MIMS) Time Course by Sex and Education Level",
+    x = "Hour of Day",
+    y = "MIMS Activity",
+    color = "Sex"
+  )
+```
+ 
